@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,27 +22,24 @@ export default function HomePage() {
   const [aiUnavailable, setAiUnavailable] = useState(false);
   const [aiResult, setAiResult] = useState<IntakeOutput | null>(null);
 
-  // Workload form state
-  const [workloads, setWorkloads] = useState<WorkloadLine[]>([emptyLine()]);
-
-  // Calculate state
-  const [calcLoading, setCalcLoading] = useState(false);
-  const [calcError, setCalcError] = useState<string | null>(null);
-
-  // Restore from localStorage on mount
-  useEffect(() => {
+  // Workload form state — lazy initializer reads localStorage once on mount
+  const [workloads, setWorkloads] = useState<WorkloadLine[]>(() => {
     try {
-      const saved = localStorage.getItem(LS_KEY);
+      const saved =
+        typeof window !== "undefined" ? localStorage.getItem(LS_KEY) : null;
       if (saved) {
         const parsed = JSON.parse(saved) as WorkloadLine[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setWorkloads(parsed);
-        }
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {
       // ignore parse errors
     }
-  }, []);
+    return [emptyLine()];
+  });
+
+  // Calculate state
+  const [calcLoading, setCalcLoading] = useState(false);
+  const [calcError, setCalcError] = useState<string | null>(null);
 
   async function handleAnalyse() {
     if (!description.trim()) return;
