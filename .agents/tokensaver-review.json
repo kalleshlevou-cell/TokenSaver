@@ -3,9 +3,9 @@
   "findings": [
     {
       "severity": "HIGH",
-      "file": "(workspace root)",
-      "issue": "13 markdown documentation files are present; the requirement specifies 14. The BUILD_LOG lists the same 13 titles, confirming the 14th was never created.",
-      "fix": "Add one substantive markdown file to reach 14. Suitable additions: DEPLOYMENT.md (Vercel + Supabase deploy steps), SECURITY.md (threat model, env-var guidance, RLS policy notes), or API.md (endpoint reference for all four routes). Any one with real content satisfies the count."
+      "file": "src/lib/cost-engine.ts",
+      "issue": "Routing savings (Lever 4) are computed as the difference between naiveMonthlyCost(recommendedModel) and the 60/40 routed cost — both calculated on the full, un-discounted token counts. This saving is then subtracted from costAfterBatch, which is already reduced by caching and batch discounts. When caching + batch together shrink costAfterBatch to, say, 35% of the original cost, routingSavings (≈ 60% of full cost for a 60/40 split to a cheap model) can exceed costAfterBatch, making costAfterRouting negative. committedCapacitySavings then becomes negative and optimisedMonthlyCost ends up below zero. savings.total also exceeds currentMonthlyCost. Triggered by any workload whose recommended model supports both caching and batch (e.g. claude-3-5-sonnet or gpt-4o-mini) with high batchablePercent and repeatedPrefixPercent while a small-tier model exists for that taskType.",
+      "fix": "Cap routingSavings to costAfterBatch before subtracting: `routingSavings = Math.min(routingSavings, costAfterBatch);` immediately after computing routingSavings (line ~193). This ensures costAfterRouting >= 0 and prevents the downstream committed-capacity lever from computing a negative saving."
     }
   ],
   "reviewDoc": "c:\\Users\\giris\\Desktop\\New folder (7)\\.agents\\tokensaver-review.md"

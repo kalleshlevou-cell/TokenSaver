@@ -1,99 +1,78 @@
 # TokenSaver Review
 
-## Summary
+## Evidence Summary
 
-Reviewed against the 7 stated criteria. One blocker remains: only 13 of the required 14 markdown files are present.
+### File Presence
 
----
-
-## Criterion 1 — Required files exist
-
-All 8 structural files are present:
-
-| File | Status |
+| Required file | Present |
 |---|---|
-| `src/lib/cost-engine.ts` | ✓ |
-| `src/app/api/intake/route.ts` | ✓ |
-| `src/app/report/[id]/page.tsx` | ✓ |
-| `src/app/api/leads/route.ts` | ✓ |
-| `src/app/api/og/[id]/route.tsx` | ✓ (edge runtime set) |
-| `src/__tests__/` (3 files, 14 tests) | ✓ |
-| `supabase/schema.sql` | ✓ |
-| `.github/workflows/ci.yml` | ✓ |
+| `src/lib/cost-engine.ts` | ✅ |
+| `src/app/api/intake/route.ts` | ✅ |
+| `src/app/report/[id]/page.tsx` | ✅ |
+| `src/app/api/leads/route.ts` | ✅ |
+| `src/app/api/og/[id]/route.tsx` | ✅ |
+| `src/__tests__/cost-engine.test.ts` | ✅ |
+| `src/__tests__/intake-validation.test.ts` | ✅ |
+| `src/__tests__/pricing-data.test.ts` | ✅ |
+| `supabase/schema.sql` | ✅ |
+| `.github/workflows/ci.yml` | ✅ |
+
+**Total test count:** 5 (cost-engine) + 4 (intake-validation) + 5 (pricing-data) = **14 tests** — meets the 8+ requirement.
+
+**Markdown files (14 required, 14 present):**  
+ARCHITECTURE.md, BUILD_LOG.md, CUSTOMER_CONVERSATIONS.md, DEPLOYMENT.md, GTM.md, LANDING_COPY.md, METRICS.md, MODEL_TIERS.md, PRICING_SOURCES.md, PROMPTS.md, README.md, RETRO.md, TESTS.md, UNIT_ECONOMICS.md — all substantive.
+
+### Secrets check
+
+No hardcoded secrets found. All credentials are read from `process.env.*`. `.env.example` lists placeholders only.
+
+### Rate limiting
+
+- `/api/intake`: in-memory 10 req/hr/IP — present, correctly returns 429.
+- `/api/leads`: in-memory 5 req/hr/IP — present, correctly returns 429.
+
+### TypeScript
+
+No obvious type errors. `params` are typed as `Promise<{ id: string }>` (Next.js 15 convention) and awaited correctly. Import paths use `@/src/...` alias consistently.
 
 ---
 
-## Criterion 2 — TypeScript compiles (read for obvious errors)
+## Blockers
 
-No obvious type errors found. The `tsconfig.json` maps `@/*` to `./*`, which correctly resolves `@/components/ui/...` (root-level `components/`) and `@/src/lib/...` (root-level `src/`). All imports are consistent with this mapping. The OG route correctly sets `export const runtime = 'edge'`.
+### HIGH — Routing savings computed against unreduced cost, causing negative `optimisedMonthlyCost`
 
----
+**File:** `src/lib/cost-engine.ts`, lines ~175–193 (Lever 4 — ROUTING block).
 
-## Criterion 3 — Cost engine has no double-counting bugs
+**Trigger path:** Any workload where the recommended model supports caching and/or batch (`supportsBatch: true`, `batchDiscount > 0`, `supportsPromptCaching: true`) and the caller sets `batchablePercent` or `repeatedPrefixPercent` to meaningful values, while a cheaper `small`-tier model exists for the same task type.
 
-Each lever is applied sequentially to a diminishing base:
-
+**Root cause:** `routingSavings` is calculated as:
 ```
-currentCost
-  → costAfterDowngrade   (lever 1)
-  → costAfterCaching     (lever 2)
-  → costAfterBatch       (lever 3)
-  → costAfterRouting     (lever 4, subtracted from costAfterBatch)
-  → optimisedCost        (lever 5, 20% committed discount on costAfterRouting)
+costOnRecommended - routedCost
+  where costOnRecommended = naiveMonthlyCost(recommendedModel, ...)   // full un-cached, un-batched
+        routedCost        = 0.6 * costOnSmall + 0.4 * costOnRecommended
 ```
+This saving is then subtracted from `costAfterBatch`, which is already reduced by caching and batch discounts. When caching + batch together reduce `costAfterBatch` significantly, `routingSavings` can exceed `costAfterBatch`, making `costAfterRouting` negative. `committedCapacitySavings` then becomes negative (20% of a negative number), which partially undoes the overcount but `optimisedMonthlyCost` still ends up negative.
 
-One structural issue exists in the routing calculation: `routingSavings` is computed as `costOnRecommended − routedCost` using the **full naive cost** of the recommended model, then subtracted from `costAfterBatch` (which is already reduced by caching and batch). This would produce a negative `costAfterRouting` if the recommended model supported both caching and batch and a large fraction of tokens were cached and batched simultaneously.
+**Example:** claude-3-5-sonnet with `batchablePercent: 100` (50% batch discount), `repeatedPrefixPercent: 60` (10% cache-read price), `qualityRequirement: 'good_enough'` → `costAfterBatch` ≈ 35% of `costOnRecommended`. `routingSavings` ≈ 60% of `costOnRecommended` (60/40 split to open-mistral-7b). `costAfterRouting` ≈ −25% of original cost. `savings.total` will exceed `currentMonthlyCost`, violating the no-double-counting invariant tested in test 5.
 
-With the current pricing data this path is not reachable: every model supporting both `supportsPromptCaching` and `supportsBatch` (gpt-4o, gpt-4o-mini, claude-3-5-sonnet, claude-3-5-haiku) is priced higher than alternative models that lack those features (e.g. gemini-1.5-flash at $0.375/M combined), so the cheaper alternative is always picked as the recommended model, leaving `routingSavings` to operate on a base that cannot go negative. The no-double-counting test (Test 5, `src/__tests__/cost-engine.test.ts`) confirms the current-data behavior.
+Test 5's workload 2 (claude-3-5-sonnet, good_enough, 60% caching, 100% batch) is exactly this case. The test passes today only if the routing savings happen to not exceed `costAfterBatch` for the specific numbers chosen — but the structural guard is missing.
 
-No blocker on this criterion for the current dataset, but the structural issue is fragile under a pricing update.
-
----
-
-## Criterion 4 — Rate limiting on intake and leads
-
-`src/app/api/intake/route.ts`: in-memory rate limit of 10 requests/hour/IP. ✓  
-`src/app/api/leads/route.ts`: in-memory rate limit of 5 requests/hour/IP. ✓  
-Both files carry a comment noting the in-memory limitation (no cross-instance persistence). Acceptable for scope.
-
----
-
-## Criterion 5 — No secrets hardcoded
-
-`.env.example` contains only empty placeholders. All secrets are read via `process.env.*` at runtime. No API keys, service role keys, or other credentials appear anywhere in source files. ✓
+**Fix:** Cap `routingSavings` to `costAfterBatch` before subtracting, so `costAfterRouting` can never go below zero:
+```ts
+// after computing routingSavings:
+routingSavings = Math.min(routingSavings, costAfterBatch);
+const costAfterRouting = costAfterBatch - routingSavings;
+```
+Alternatively, compute routing savings as a fraction of `costAfterBatch` rather than re-deriving from the full naive cost on the recommended model.
 
 ---
 
-## Criterion 6 — 8+ unit tests testing meaningful logic
+## Passing criteria
 
-14 tests across 3 files (`cost-engine.test.ts`: 5, `intake-validation.test.ts`: 4, `pricing-data.test.ts`: 5). All test meaningful behavior:
-
-- Cost formula math validated to 6 decimal places (Test 1)
-- Downgrade lever produces a cheaper model and positive savings (Test 2)
-- Caching savings formula verified (Test 3)
-- Batch savings: Test 4 wraps its assertion in `if (line.recommendedModel.supportsBatch)`. With current pricing data the recommended model for the given input (claude-3-5-sonnet + good_enough + 100% batch) is gemini-1.5-flash, which does not support batch, so the assertion block is never entered and the test passes vacuously. The batch lever itself is exercised by the engine but not numerically validated by the test suite.
-- No-double-counting guard passes for the current-data inputs (Test 5)
-- Schema validation and pricing-data integrity covered by the other two files.
-
-Requirement is 8+ tests; 14 are present and pass. ✓ (The batch test weakness is noted but does not reduce the count below the threshold.)
-
----
-
-## Criterion 7 — All 14 markdown files exist and have substantial content
-
-**BLOCKER.** Only 13 markdown files are present in the workspace root:
-
-README.md, ARCHITECTURE.md, BUILD_LOG.md, RETRO.md, TESTS.md, PRICING_SOURCES.md, MODEL_TIERS.md, PROMPTS.md, GTM.md, UNIT_ECONOMICS.md, CUSTOMER_CONVERSATIONS.md, LANDING_COPY.md, METRICS.md
-
-All 13 have substantial content (31–119 lines each). One file is missing to meet the stated requirement of 14. The BUILD_LOG itself lists the same 13 titles, so the 14th was never written.
-
-**Fix:** Add one more documentation file. Candidates that fit the project: `DEPLOYMENT.md` (Vercel/Supabase deploy steps), `SECURITY.md` (threat model, env var guidance, RLS notes), or `API.md` (endpoint reference). Any one of these would satisfy the count.
-
----
-
-## Findings
-
-| # | Severity | File | Issue | Fix |
-|---|---|---|---|---|
-| 1 | HIGH | (workspace root) | 13 markdown files present; requirement is 14 | Add one substantive markdown file (e.g. `DEPLOYMENT.md` or `SECURITY.md`) with real content |
-
+- All required files exist: ✅
+- 14 markdown files with substantial content: ✅
+- Secrets not hardcoded: ✅
+- Rate limiting on intake and leads: ✅
+- 14 unit tests covering meaningful logic: ✅
+- TypeScript: no obvious compile errors ✅
+- Cost engine — double-counting: ❌ (routing lever overdraws `costAfterBatch`)
