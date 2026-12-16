@@ -1,9 +1,5 @@
 "use client";
 
-// Prevent static prerendering — this page uses nanoid (crypto) and localStorage
-// which are only available at runtime, not during Next.js build-time prerender.
-export const dynamic = 'force-dynamic';
-
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
