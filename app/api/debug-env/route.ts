@@ -1,14 +1,29 @@
 import { NextResponse } from 'next/server';
 
-// Temporary debug endpoint — shows which env vars are present (not their values)
-// DELETE THIS FILE before submitting your assignment
 export async function GET() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const service = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const openai = process.env.OPENAI_API_KEY;
+
+  // Test Supabase connection
+  let supabaseTest = 'not tested';
+  if (url && service) {
+    try {
+      const { createClient } = await import('@supabase/supabase-js');
+      const db = createClient(url, service);
+      const { error } = await db.from('reports').select('id').limit(1);
+      supabaseTest = error ? `ERROR: ${error.message}` : 'connected ok';
+    } catch (e) {
+      supabaseTest = `THREW: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
   return NextResponse.json({
-    OPENAI_API_KEY: !!process.env.OPENAI_API_KEY,
-    OPENAI_API_KEY_length: process.env.OPENAI_API_KEY?.length ?? 0,
-    NEXT_PUBLIC_SUPABASE_URL: !!process.env.NEXT_PUBLIC_SUPABASE_URL,
-    SUPABASE_SERVICE_ROLE_KEY: !!process.env.SUPABASE_SERVICE_ROLE_KEY,
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-    NODE_ENV: process.env.NODE_ENV,
+    NEXT_PUBLIC_SUPABASE_URL: url ? url.slice(0, 30) + '...' : 'MISSING',
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: anon ? 'SET (length ' + anon.length + ')' : 'MISSING',
+    SUPABASE_SERVICE_ROLE_KEY: service ? 'SET (length ' + service.length + ')' : 'MISSING',
+    OPENAI_API_KEY: openai ? 'SET (length ' + openai.length + ')' : 'MISSING',
+    supabaseConnectionTest: supabaseTest,
   });
 }
