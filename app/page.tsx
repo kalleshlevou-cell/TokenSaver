@@ -1,69 +1,235 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { WorkloadForm, emptyLine, LS_KEY } from "@/components/WorkloadForm";
+import { calculateCosts } from "@/src/lib/cost-engine";
+import type { WorkloadLine } from "@/src/lib/cost-engine";
+import type { IntakeOutput } from "@/src/lib/intake-schema";
+import { nanoid } from "nanoid";
+
+const MAX_CHARS = 2000;
+
+export default function HomePage() {
+  const router = useRouter();
+
+  // Plain-English intake state
+  const [description, setDescription] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiUnavailable, setAiUnavailable] = useState(false);
+  const [aiResult, setAiResult] = useState<IntakeOutput | null>(null);
+
+  // Workload form state
+  const [workloads, setWorkloads] = useState<WorkloadLine[]>([emptyLine()]);
+
+  // Calculate state
+  const [calcLoading, setCalcLoading] = useState(false);
+  const [calcError, setCalcError] = useState<string | null>(null);
+
+  // Restore from localStorage on mount
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(LS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as WorkloadLine[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setWorkloads(parsed);
+        }
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }, []);
+
+  async function handleAnalyse() {
+    if (!description.trim()) return;
+    setAiLoading(true);
+    setAiError(null);
+    setAiUnavailable(false);
+    setAiResult(null);
+
+    try {
+      const res = await fetch("/api/intake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description }),
+      });
+
+      if (res.status === 503) {
+        setAiUnavailable(true);
+        return;
+      }
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message ?? `Error ${res.status}`);
+      }
+
+      const data = (await res.json()) as IntakeOutput;
+      setAiResult(data);
+    } catch (err) {
+      if (aiUnavailable) return;
+      setAiError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function applyAiResult() {
+    if (!aiResult) return;
+    const lines: WorkloadLine[] = aiResult.workloads.map((w) => ({
+      id: nanoid(8),
+      provider: w.provider,
+      modelId: w.modelId,
+      requestsPerMonth: w.requestsPerMonth,
+      avgInputTokens: w.avgInputTokens,
+      avgOutputTokens: w.avgOutputTokens,
+      taskType: w.taskType,
+      qualityRequirement: w.qualityRequirement,
+      repeatedPrefixPercent: w.repeatedPrefixPercent,
+      batchablePercent: w.batchablePercent,
+    }));
+    setWorkloads(lines);
+    setAiResult(null);
+  }
+
+  async function handleCalculate() {
+    setCalcLoading(true);
+    setCalcError(null);
+
+    try {
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workloads }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message ?? `Error ${res.status}`);
+      }
+
+      const { id } = await res.json();
+      router.push(`/report/${id}`);
+    } catch (err) {
+      setCalcError(err instanceof Error ? err.message : "Could not generate report.");
+      setCalcLoading(false);
+    }
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <main className="min-h-screen bg-zinc-50 dark:bg-zinc-950">
+      <div className="max-w-4xl mx-auto px-4 py-12 space-y-10">
+        {/* Header */}
+        <div className="text-center space-y-3">
+          <h1 className="text-4xl font-bold tracking-tight">TokenSaver</h1>
+          <p className="text-lg text-muted-foreground max-w-xl mx-auto">
+            Find out what your LLM bill should actually be. Paste your workload below and
+            see instant savings across model switching, caching, batching, and routing.
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+
+        {/* Plain-English Intake */}
+        <Card className="p-6 space-y-4">
+          <h2 className="text-base font-semibold">Describe your LLM workload</h2>
+          <div className="space-y-1.5">
+            <div className="relative">
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value.slice(0, MAX_CHARS))}
+                placeholder="e.g. We use GPT-4o for customer support chat, about 50k requests/month with 500 input tokens and 200 output tokens each. We also use Claude Haiku for classification at 1M requests/month."
+                rows={4}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm resize-none focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+              <span className="absolute bottom-2 right-3 text-xs text-muted-foreground">
+                {description.length}/{MAX_CHARS}
+              </span>
+            </div>
+          </div>
+
+          <Button
+            onClick={handleAnalyse}
+            disabled={aiLoading || !description.trim()}
+            className="w-full sm:w-auto"
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            {aiLoading ? "Analysing…" : "Analyse with AI"}
+          </Button>
+
+          {aiError && (
+            <p className="text-sm text-destructive">{aiError}</p>
+          )}
+
+          {aiUnavailable && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-950 dark:border-amber-700 p-3 text-sm text-amber-800 dark:text-amber-200">
+              AI analysis is temporarily unavailable. Please fill in the workload form manually below.
+            </div>
+          )}
+
+          {/* AI result preview */}
+          {aiResult && (
+            <div className="space-y-3">
+              <p className="text-sm font-medium">
+                Extracted {aiResult.workloads.length} workload{aiResult.workloads.length !== 1 ? "s" : ""}:
+              </p>
+              {aiResult.inferenceNotes && (
+                <p className="text-xs text-muted-foreground italic">{aiResult.inferenceNotes}</p>
+              )}
+              <div className="space-y-2">
+                {aiResult.workloads.map((w, i) => (
+                  <div
+                    key={i}
+                    className="flex flex-wrap gap-2 items-center text-sm bg-muted rounded-md px-3 py-2"
+                  >
+                    <span className="font-medium">{w.modelId}</span>
+                    <span className="text-muted-foreground">
+                      {w.requestsPerMonth.toLocaleString()} req/mo
+                    </span>
+                    <span className="text-muted-foreground">
+                      {w.avgInputTokens} in / {w.avgOutputTokens} out tokens
+                    </span>
+                    {w.isInferred && (
+                      <Badge variant="secondary" className="text-xs">inferred</Badge>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <Button size="sm" onClick={applyAiResult}>
+                  Use these values
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setAiResult(null)}>
+                  Edit manually
+                </Button>
+              </div>
+            </div>
+          )}
+        </Card>
+
+        {/* Manual Workload Form */}
+        <div className="space-y-4">
+          <h2 className="text-base font-semibold">Workload details</h2>
+          <WorkloadForm workloads={workloads} onChange={setWorkloads} />
         </div>
-      </main>
-    </div>
+
+        {/* Calculate CTA */}
+        <div className="space-y-3">
+          {calcError && (
+            <p className="text-sm text-destructive text-center">{calcError}</p>
+          )}
+          <Button
+            size="lg"
+            className="w-full text-base"
+            onClick={handleCalculate}
+            disabled={calcLoading || workloads.length === 0}
+          >
+            {calcLoading ? "Generating report…" : "Calculate My Savings →"}
+          </Button>
+        </div>
+      </div>
+    </main>
   );
 }
