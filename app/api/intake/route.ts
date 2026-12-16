@@ -89,6 +89,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // If the API key is missing, return a graceful 503 so the UI falls back
+  // to the manual form rather than showing a 500 error page.
+  if (!process.env.OPENAI_API_KEY) {
+    return NextResponse.json({ error: 'AI_UNAVAILABLE', fallback: true }, { status: 503 });
+  }
+
   const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
