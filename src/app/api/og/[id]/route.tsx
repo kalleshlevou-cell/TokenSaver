@@ -4,6 +4,7 @@ import { getReport } from '@/src/lib/report-store';
 import type { ReportResult } from '@/src/lib/cost-engine';
 
 export const runtime = 'edge';
+export const dynamic = 'force-dynamic';
 
 export async function GET(
   _req: NextRequest,

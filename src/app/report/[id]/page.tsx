@@ -1,3 +1,7 @@
+// Always render at request time — this page fetches from Supabase per request
+// and cannot be statically generated at build time.
+export const dynamic = 'force-dynamic';
+
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { getReport } from "@/src/lib/report-store";
