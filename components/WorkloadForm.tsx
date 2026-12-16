@@ -40,8 +40,10 @@ const QUALITY_OPTIONS = [
 const LS_KEY = "tokensaver-workloads";
 
 function emptyLine(): WorkloadLine {
+  // nanoid uses crypto — safe in browser and Node 16+, but guard for SSR edge cases
+  const id = typeof crypto !== 'undefined' ? nanoid(8) : Math.random().toString(36).slice(2, 10);
   return {
-    id: nanoid(8),
+    id,
     provider: "openai",
     modelId: "gpt-4o",
     requestsPerMonth: 10000,
