@@ -98,6 +98,10 @@ export function WorkloadForm({ workloads, onChange }: Props) {
     <div className="space-y-4">
       {workloads.map((w, idx) => {
         const providerModels = getModelsByProvider(w.provider);
+        // Use stable index-based IDs for htmlFor/id pairs to avoid hydration
+        // mismatches. nanoid generates different values on server vs client,
+        // but the array index is identical on both sides.
+        const fid = `wl${idx}`;
         return (
           <Card key={w.id} className="p-5 space-y-4">
             <div className="flex items-center justify-between">
@@ -119,9 +123,9 @@ export function WorkloadForm({ workloads, onChange }: Props) {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {/* Provider */}
               <div className="space-y-1.5">
-                <Label htmlFor={`provider-${w.id}`}>Provider</Label>
+                <Label htmlFor={`provider-${fid}`}>Provider</Label>
                 <select
-                  id={`provider-${w.id}`}
+                  id={`provider-${fid}`}
                   value={w.provider}
                   onChange={(e) => update(w.id, { provider: e.target.value as Provider })}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus:outline-none focus:ring-1 focus:ring-ring"
@@ -136,9 +140,9 @@ export function WorkloadForm({ workloads, onChange }: Props) {
 
               {/* Model */}
               <div className="space-y-1.5">
-                <Label htmlFor={`model-${w.id}`}>Model</Label>
+                <Label htmlFor={`model-${fid}`}>Model</Label>
                 <select
-                  id={`model-${w.id}`}
+                  id={`model-${fid}`}
                   value={w.modelId}
                   onChange={(e) => update(w.id, { modelId: e.target.value })}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus:outline-none focus:ring-1 focus:ring-ring"
@@ -153,9 +157,9 @@ export function WorkloadForm({ workloads, onChange }: Props) {
 
               {/* Task type */}
               <div className="space-y-1.5">
-                <Label htmlFor={`task-${w.id}`}>Task type</Label>
+                <Label htmlFor={`task-${fid}`}>Task type</Label>
                 <select
-                  id={`task-${w.id}`}
+                  id={`task-${fid}`}
                   value={w.taskType}
                   onChange={(e) => update(w.id, { taskType: e.target.value as TaskType })}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus:outline-none focus:ring-1 focus:ring-ring"
@@ -170,9 +174,9 @@ export function WorkloadForm({ workloads, onChange }: Props) {
 
               {/* Requests/month */}
               <div className="space-y-1.5">
-                <Label htmlFor={`req-${w.id}`}>Requests / month</Label>
+                <Label htmlFor={`req-${fid}`}>Requests / month</Label>
                 <Input
-                  id={`req-${w.id}`}
+                  id={`req-${fid}`}
                   type="number"
                   min={1}
                   value={w.requestsPerMonth}
@@ -184,9 +188,9 @@ export function WorkloadForm({ workloads, onChange }: Props) {
 
               {/* Avg input tokens */}
               <div className="space-y-1.5">
-                <Label htmlFor={`inp-${w.id}`}>Avg input tokens</Label>
+                <Label htmlFor={`inp-${fid}`}>Avg input tokens</Label>
                 <Input
-                  id={`inp-${w.id}`}
+                  id={`inp-${fid}`}
                   type="number"
                   min={1}
                   value={w.avgInputTokens}
@@ -198,9 +202,9 @@ export function WorkloadForm({ workloads, onChange }: Props) {
 
               {/* Avg output tokens */}
               <div className="space-y-1.5">
-                <Label htmlFor={`out-${w.id}`}>Avg output tokens</Label>
+                <Label htmlFor={`out-${fid}`}>Avg output tokens</Label>
                 <Input
-                  id={`out-${w.id}`}
+                  id={`out-${fid}`}
                   type="number"
                   min={1}
                   value={w.avgOutputTokens}
@@ -212,9 +216,9 @@ export function WorkloadForm({ workloads, onChange }: Props) {
 
               {/* Quality requirement */}
               <div className="space-y-1.5">
-                <Label htmlFor={`quality-${w.id}`}>Quality requirement</Label>
+                <Label htmlFor={`quality-${fid}`}>Quality requirement</Label>
                 <select
-                  id={`quality-${w.id}`}
+                  id={`quality-${fid}`}
                   value={w.qualityRequirement}
                   onChange={(e) =>
                     update(w.id, {
