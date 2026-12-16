@@ -189,6 +189,10 @@ export function calculateCosts(workloads: WorkloadLine[]): ReportResult {
       );
       const routedCost = 0.6 * costOnSmall + 0.4 * costOnRecommended;
       routingSavings = Math.max(0, costOnRecommended - routedCost);
+      // Cap so routing savings never exceed the remaining cost after caching+batch.
+      // Without this cap, optimisedMonthlyCost can go negative when the routing
+      // delta is larger than what's left after earlier levers have already reduced the base.
+      routingSavings = Math.min(routingSavings, costAfterBatch);
     }
 
     const costAfterRouting = costAfterBatch - routingSavings;
