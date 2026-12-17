@@ -25,23 +25,29 @@ function fmtRound(n: number) {
 export default function ReportPage() {
   const params = useParams();
   const id = params.id as string;
-  const [results, setResults] = useState<ReportResult | null>(null);
+
+  // Decode report data from URL parameter outside of useEffect
+  const decoded = (() => {
+    try {
+      const json = Buffer.from(id, 'base64url').toString('utf-8');
+      const payload = JSON.parse(json);
+      return payload.results as ReportResult;
+    } catch {
+      return null;
+    }
+  })();
+
+  const [results, setResults] = useState<ReportResult | null>(decoded);
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    try {
-      // Decode report data from the URL parameter
-      const json = Buffer.from(id, 'base64url').toString('utf-8');
-      const payload = JSON.parse(json);
-      setResults(payload.results);
-    } catch {
-      // Try fetching from server (Supabase) as fallback
-      fetch(`/api/reports/${id}`)
-        .then(r => r.json())
-        .then(d => setResults(d.results))
-        .catch(() => setError(true));
-    }
-  }, [id]);
+    if (decoded) return; // already have data from URL
+    // Fallback: fetch from server
+    fetch(`/api/reports/${id}`)
+      .then(r => r.json())
+      .then(d => setResults(d.results))
+      .catch(() => setError(true));
+  }, [id, decoded]);
 
   if (error) {
     return (
