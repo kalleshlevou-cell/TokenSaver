@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { IntakeOutputSchema } from '@/src/lib/intake-schema';
 
-// NOTE: In-memory rate limiting resets on server restart and does not work
-// across multiple instances. For production, use Redis or Upstash.
-const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
+// Groq is OpenAI-compatible and has a free tier — no billing needed.
+// Get a free key at https://console.groq.com
+// Falls back to OpenAI if GROQ_API_KEY is not set.
 
+const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 const MAX_CHARS = 2000;
 const MAX_REQUESTS_PER_HOUR = 10;
 const ONE_HOUR_MS = 60 * 60 * 1000;
@@ -21,16 +22,11 @@ function getClientIp(req: NextRequest): string {
 function checkRateLimit(ip: string): boolean {
   const now = Date.now();
   const entry = rateLimitStore.get(ip);
-
   if (!entry || now > entry.resetAt) {
     rateLimitStore.set(ip, { count: 1, resetAt: now + ONE_HOUR_MS });
     return true;
   }
-
-  if (entry.count >= MAX_REQUESTS_PER_HOUR) {
-    return false;
-  }
-
+  if (entry.count >= MAX_REQUESTS_PER_HOUR) return false;
   entry.count += 1;
   return true;
 }
@@ -49,7 +45,7 @@ Return a JSON object with this exact structure:
       "qualityRequirement": "frontier|good_enough|cheapest",
       "repeatedPrefixPercent": number 0-100,
       "batchablePercent": number 0-100,
-      "isInferred": true if you estimated this value
+      "isInferred": true
     }
   ],
   "inferenceNotes": "brief note about what you inferred"
@@ -89,20 +85,28 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // If the API key is missing, return a graceful 503 so the UI falls back
-  // to the manual form rather than showing a 500 error page.
-  if (!process.env.OPENAI_API_KEY) {
+  // Use Groq (free) if available, otherwise fall back to OpenAI
+  const groqKey = process.env.GROQ_API_KEY;
+  const openaiKey = process.env.OPENAI_API_KEY;
+
+  if (!groqKey && !openaiKey) {
     return NextResponse.json({ error: 'AI_UNAVAILABLE', fallback: true }, { status: 503 });
   }
 
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  // Build client — Groq uses OpenAI-compatible API
+  const client = groqKey
+    ? new OpenAI({ apiKey: groqKey, baseURL: 'https://api.groq.com/openai/v1' })
+    : new OpenAI({ apiKey: openaiKey! });
+
+  const model = groqKey ? 'llama-3.1-8b-instant' : 'gpt-4o-mini';
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
+  const timeout = setTimeout(() => controller.abort(), 15_000);
 
   try {
     const completion = await client.chat.completions.create(
       {
-        model: 'gpt-4o-mini',
+        model,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
@@ -119,26 +123,18 @@ export async function POST(req: NextRequest) {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      return NextResponse.json({ error: 'AI_PARSE_ERROR', message: 'AI returned invalid JSON.' }, { status: 502 });
+      return NextResponse.json({ error: 'AI_PARSE_ERROR' }, { status: 502 });
     }
 
     const result = IntakeOutputSchema.safeParse(parsed);
     if (!result.success) {
-      return NextResponse.json(
-        { error: 'AI_SCHEMA_MISMATCH', issues: result.error.issues },
-        { status: 502 },
-      );
+      return NextResponse.json({ error: 'AI_SCHEMA_MISMATCH', issues: result.error.issues }, { status: 502 });
     }
 
     return NextResponse.json(result.data, { status: 200 });
   } catch (err: unknown) {
     clearTimeout(timeout);
-    const isAbort =
-      err instanceof Error && (err.name === 'AbortError' || err.message.includes('abort'));
-    if (isAbort) {
-      return NextResponse.json({ error: 'AI_UNAVAILABLE', fallback: true }, { status: 503 });
-    }
-    console.error('[intake] OpenAI error:', err);
+    console.error('[intake] LLM error:', err);
     return NextResponse.json({ error: 'AI_UNAVAILABLE', fallback: true }, { status: 503 });
   }
 }
