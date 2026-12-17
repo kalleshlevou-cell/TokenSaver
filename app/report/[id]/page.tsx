@@ -29,7 +29,8 @@ export default function ReportPage() {
   // Decode report data from URL parameter outside of useEffect
   const decoded = (() => {
     try {
-      const json = Buffer.from(id, 'base64url').toString('utf-8');
+      // Use atob (browser-compatible) instead of Buffer (Node.js only)
+      const json = decodeURIComponent(escape(atob(id.replace(/-/g, '+').replace(/_/g, '/'))));
       const payload = JSON.parse(json);
       return payload.results as ReportResult;
     } catch {
