@@ -8,20 +8,20 @@ export async function GET() {
 
   // Test Supabase insert
   let insertTest = 'not tested';
-  if (url && service) {
+  if (url && (service || anon)) {
     try {
       const { createClient } = await import('@supabase/supabase-js');
-      const db = createClient(url, service);
+      const key = service ?? anon!;
+      const db = createClient(url, key);
       const { error } = await db.from('reports').insert({
-        id: 'test-debug-123',
+        id: 'test-debug-456',
         workload_data: [],
         results_data: {},
       });
       if (error) {
-        insertTest = `INSERT ERROR: ${error.message} (code: ${error.code})`;
+        insertTest = `ERROR: ${error.message}`;
       } else {
-        // clean up
-        await db.from('reports').delete().eq('id', 'test-debug-123');
+        await db.from('reports').delete().eq('id', 'test-debug-456');
         insertTest = 'INSERT OK';
       }
     } catch (e) {
@@ -29,11 +29,28 @@ export async function GET() {
     }
   }
 
+  // Test OpenAI key
+  let openaiTest = 'not tested';
+  if (openai) {
+    try {
+      const OpenAI = (await import('openai')).default;
+      const client = new OpenAI({ apiKey: openai });
+      const res = await client.chat.completions.create({
+        model: 'gpt-4o-mini',
+        messages: [{ role: 'user', content: 'say ok' }],
+        max_tokens: 5,
+      });
+      openaiTest = res.choices[0]?.message?.content ?? 'no response';
+    } catch (e) {
+      openaiTest = `ERROR: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
   return NextResponse.json({
-    SUPABASE_URL: url ? url.slice(0, 40) : 'MISSING',
     SERVICE_KEY_LENGTH: service?.length ?? 0,
     ANON_KEY_LENGTH: anon?.length ?? 0,
-    OPENAI_SET: !!openai,
+    OPENAI_KEY_LENGTH: openai?.length ?? 0,
     insertTest,
+    openaiTest,
   });
 }
