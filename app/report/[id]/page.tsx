@@ -1,6 +1,7 @@
-import { notFound } from "next/navigation";
-import type { Metadata } from "next";
-import { getReport } from "@/src/lib/report-store";
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams } from "next/navigation";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { SavingsChart } from "@/components/SavingsChart";
@@ -8,62 +9,59 @@ import { LeadCaptureForm } from "@/components/LeadCaptureForm";
 import type { ReportResult, LineResult } from "@/src/lib/cost-engine";
 import Link from "next/link";
 
-interface PageProps {
-  params: Promise<{ id: string }>;
-}
-
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const { id } = await params;
-  const report = await getReport(id);
-  if (!report) return {};
-  const results = report.results_data as ReportResult;
-  const monthlySavings = results.totalCurrentCost - results.totalOptimisedCost;
-  const savingsStr = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(monthlySavings);
-
-  return {
-    title: `Save ${savingsStr}/month — TokenSaver`,
-    description: `Your TokenSaver report shows ${savingsStr}/month in LLM cost savings.`,
-    openGraph: {
-      title: `Save ${savingsStr}/month — TokenSaver`,
-      description: `Your TokenSaver report shows ${savingsStr}/month in LLM cost savings.`,
-      images: [`/api/og/${id}`],
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: `Save ${savingsStr}/month — TokenSaver`,
-      description: `Your TokenSaver report shows ${savingsStr}/month in LLM cost savings.`,
-      images: [`/api/og/${id}`],
-    },
-  };
-}
-
 function fmt(n: number) {
   return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    style: "currency", currency: "USD",
+    minimumFractionDigits: 2, maximumFractionDigits: 2,
   }).format(n);
 }
 
 function fmtRound(n: number) {
   return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
+    style: "currency", currency: "USD", maximumFractionDigits: 0,
   }).format(n);
 }
 
-export default async function ReportPage({ params }: PageProps) {
-  const { id } = await params;
-  const report = await getReport(id);
-  if (!report) notFound();
+export default function ReportPage() {
+  const params = useParams();
+  const id = params.id as string;
+  const [results, setResults] = useState<ReportResult | null>(null);
+  const [error, setError] = useState(false);
 
-  const results = report.results_data as ReportResult;
+  useEffect(() => {
+    try {
+      // Decode report data from the URL parameter
+      const json = Buffer.from(id, 'base64url').toString('utf-8');
+      const payload = JSON.parse(json);
+      setResults(payload.results);
+    } catch {
+      // Try fetching from server (Supabase) as fallback
+      fetch(`/api/reports/${id}`)
+        .then(r => r.json())
+        .then(d => setResults(d.results))
+        .catch(() => setError(true));
+    }
+  }, [id]);
+
+  if (error) {
+    return (
+      <main className="min-h-screen bg-zinc-50 flex items-center justify-center">
+        <div className="text-center space-y-4">
+          <p className="text-lg font-semibold">Report not found</p>
+          <Link href="/" className="text-primary underline">← Back to calculator</Link>
+        </div>
+      </main>
+    );
+  }
+
+  if (!results) {
+    return (
+      <main className="min-h-screen bg-zinc-50 flex items-center justify-center">
+        <p className="text-muted-foreground">Loading report…</p>
+      </main>
+    );
+  }
+
   const { totalCurrentCost, totalOptimisedCost, totalAnnualSavings, savingsByLever, lines } = results;
   const monthlySavings = totalCurrentCost - totalOptimisedCost;
   const isAlreadyLean = monthlySavings < 50;
@@ -80,7 +78,7 @@ export default async function ReportPage({ params }: PageProps) {
           <h1 className="text-3xl font-bold tracking-tight mt-3">Your Savings Report</h1>
         </div>
 
-        {/* Hero Section */}
+        {/* Hero */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Card className="p-6 text-center space-y-1">
             <p className="text-xs text-muted-foreground uppercase tracking-wide">Current monthly spend</p>
@@ -96,9 +94,9 @@ export default async function ReportPage({ params }: PageProps) {
           </Card>
         </div>
 
-        {/* CTA or lean message */}
+        {/* CTA */}
         {bigSavings ? (
-          <Card className="p-6 bg-gradient-to-r from-indigo-50 to-violet-50 dark:from-indigo-950 dark:to-violet-950 border-indigo-200 dark:border-indigo-700 space-y-3">
+          <Card className="p-6 bg-gradient-to-r from-indigo-50 to-violet-50 dark:from-indigo-950 dark:to-violet-950 border-indigo-200 space-y-3">
             <h2 className="text-lg font-semibold">Talk to Meterline — capture this saving</h2>
             <p className="text-sm text-muted-foreground">
               You could save <strong className="text-foreground">{fmtRound(monthlySavings)}/month</strong>. Meterline
@@ -115,18 +113,18 @@ export default async function ReportPage({ params }: PageProps) {
           <Card className="p-6 space-y-2">
             <p className="font-semibold">You&apos;re already running lean.</p>
             <p className="text-sm text-muted-foreground">
-              We&apos;ll notify you when prices drop for your stack or when new savings opportunities appear.
+              We&apos;ll notify you when prices drop for your stack.
             </p>
           </Card>
         ) : null}
 
-        {/* Savings by Lever Chart */}
+        {/* Chart */}
         <Card className="p-6 space-y-4">
           <h2 className="text-base font-semibold">Savings by optimisation lever</h2>
           <SavingsChart savingsByLever={savingsByLever} />
         </Card>
 
-        {/* Per-Line Breakdown Table */}
+        {/* Per-line breakdown */}
         <Card className="p-6 space-y-4">
           <h2 className="text-base font-semibold">Per-workload breakdown</h2>
           <div className="overflow-x-auto">
@@ -152,12 +150,8 @@ export default async function ReportPage({ params }: PageProps) {
                         <span className="text-muted-foreground">{line.recommendedModel.displayName}</span>
                       )}
                     </td>
-                    <td className="py-3 pr-4 text-right font-medium text-green-600">
-                      {fmt(line.savings.total)}
-                    </td>
-                    <td className="py-3 text-muted-foreground text-xs max-w-xs capitalize">
-                      {line.savingsReason}
-                    </td>
+                    <td className="py-3 pr-4 text-right font-medium text-green-600">{fmt(line.savings.total)}</td>
+                    <td className="py-3 text-muted-foreground text-xs max-w-xs capitalize">{line.savingsReason}</td>
                   </tr>
                 ))}
               </tbody>
@@ -165,16 +159,14 @@ export default async function ReportPage({ params }: PageProps) {
           </div>
         </Card>
 
-        {/* Top 3 Alternatives per Line */}
+        {/* Top 3 alternatives */}
         <div className="space-y-4">
           <h2 className="text-base font-semibold">Top alternatives per workload</h2>
           {lines.map((line: LineResult, i: number) => (
             <details key={line.workloadId} className="group">
               <summary className="cursor-pointer list-none">
                 <Card className="p-4 flex items-center justify-between hover:bg-muted/50 transition-colors">
-                  <span className="font-medium text-sm">
-                    Workload #{i + 1} — {line.currentModel.displayName}
-                  </span>
+                  <span className="font-medium text-sm">Workload #{i + 1} — {line.currentModel.displayName}</span>
                   <span className="text-xs text-muted-foreground group-open:hidden">Show alternatives ▼</span>
                   <span className="text-xs text-muted-foreground hidden group-open:block">Hide ▲</span>
                 </Card>
@@ -197,7 +189,7 @@ export default async function ReportPage({ params }: PageProps) {
           ))}
         </div>
 
-        {/* Lead Capture */}
+        {/* Lead capture */}
         <LeadCaptureForm reportId={id} />
       </div>
     </main>
