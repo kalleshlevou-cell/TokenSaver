@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import OpenAI from 'openai';
 import { IntakeOutputSchema } from '@/src/lib/intake-schema';
 
-// Groq is OpenAI-compatible and has a free tier — no billing needed.
-// Get a free key at https://console.groq.com
-// Falls back to OpenAI if GROQ_API_KEY is not set.
+// Priority order for LLM provider:
+// 1. GROQ_API_KEY    — free at console.groq.com
+// 2. GOOGLE_API_KEY  — free at aistudio.google.com/app/apikey
+// 3. OPENAI_API_KEY  — paid, fallback
 
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 const MAX_CHARS = 2000;
@@ -31,8 +31,8 @@ function checkRateLimit(ip: string): boolean {
   return true;
 }
 
-const SYSTEM_PROMPT = `You are a cost analysis assistant. Extract LLM workload details from the user's description.
-Return a JSON object with this exact structure:
+const SYSTEM_PROMPT = `You are a cost analysis assistant. Extract LLM workload details from the user description.
+Return ONLY a JSON object with this exact structure, no other text:
 {
   "workloads": [
     {
@@ -43,15 +43,58 @@ Return a JSON object with this exact structure:
       "avgOutputTokens": number,
       "taskType": "chat|classification|extraction|summarisation|code_generation|rag|qa|agentic",
       "qualityRequirement": "frontier|good_enough|cheapest",
-      "repeatedPrefixPercent": number 0-100,
-      "batchablePercent": number 0-100,
+      "repeatedPrefixPercent": number between 0 and 100,
+      "batchablePercent": number between 0 and 100,
       "isInferred": true
     }
   ],
   "inferenceNotes": "brief note about what you inferred"
 }
-If the user mentions multiple models or use cases, create multiple workload entries.
-For missing values, use reasonable defaults and mark isInferred: true.`;
+If multiple models or use cases are mentioned, create multiple workload entries.
+For missing values use reasonable defaults and set isInferred to true.`;
+
+async function callGroq(description: string): Promise<string> {
+  const OpenAI = (await import('openai')).default;
+  const client = new OpenAI({
+    apiKey: process.env.GROQ_API_KEY,
+    baseURL: 'https://api.groq.com/openai/v1',
+  });
+  const res = await client.chat.completions.create({
+    model: 'llama-3.1-8b-instant',
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: description },
+    ],
+  });
+  return res.choices[0]?.message?.content ?? '';
+}
+
+async function callGoogle(description: string): Promise<string> {
+  const { GoogleGenerativeAI } = await import('@google/generative-ai');
+  const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
+  const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+  const result = await model.generateContent(
+    `${SYSTEM_PROMPT}\n\nUser description: ${description}`
+  );
+  const text = result.response.text();
+  // Strip markdown code fences if present
+  return text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+}
+
+async function callOpenAI(description: string): Promise<string> {
+  const OpenAI = (await import('openai')).default;
+  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  const res = await client.chat.completions.create({
+    model: 'gpt-4o-mini',
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: description },
+    ],
+  });
+  return res.choices[0]?.message?.content ?? '';
+}
 
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
@@ -72,53 +115,37 @@ export async function POST(req: NextRequest) {
 
   const description = body?.description;
   if (typeof description !== 'string' || description.trim().length === 0) {
-    return NextResponse.json(
-      { error: 'MISSING_DESCRIPTION', message: 'body.description must be a non-empty string.' },
-      { status: 400 },
-    );
+    return NextResponse.json({ error: 'MISSING_DESCRIPTION' }, { status: 400 });
   }
 
   if (description.length > MAX_CHARS) {
-    return NextResponse.json(
-      { error: 'INPUT_TOO_LONG', message: `Description must be ${MAX_CHARS} characters or fewer.` },
-      { status: 400 },
-    );
+    return NextResponse.json({ error: 'INPUT_TOO_LONG' }, { status: 400 });
   }
 
-  // Use Groq (free) if available, otherwise fall back to OpenAI
   const groqKey = process.env.GROQ_API_KEY;
+  const googleKey = process.env.GOOGLE_API_KEY;
   const openaiKey = process.env.OPENAI_API_KEY;
 
-  if (!groqKey && !openaiKey) {
+  if (!groqKey && !googleKey && !openaiKey) {
     return NextResponse.json({ error: 'AI_UNAVAILABLE', fallback: true }, { status: 503 });
   }
 
-  // Build client — Groq uses OpenAI-compatible API
-  const client = groqKey
-    ? new OpenAI({ apiKey: groqKey, baseURL: 'https://api.groq.com/openai/v1' })
-    : new OpenAI({ apiKey: openaiKey! });
-
-  const model = groqKey ? 'llama-3.1-8b-instant' : 'gpt-4o-mini';
-
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
+  const timeout = setTimeout(() => controller.abort(), 20_000);
 
   try {
-    const completion = await client.chat.completions.create(
-      {
-        model,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: description },
-        ],
-      },
-      { signal: controller.signal },
-    );
+    let raw = '';
+
+    if (groqKey) {
+      raw = await callGroq(description);
+    } else if (googleKey) {
+      raw = await callGoogle(description);
+    } else {
+      raw = await callOpenAI(description);
+    }
 
     clearTimeout(timeout);
 
-    const raw = completion.choices[0]?.message?.content ?? '';
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
